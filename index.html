@@ -90,6 +90,13 @@ table.reg th{color:var(--mute);font-weight:700;font-size:12px}
       <div><label for="days">عدد أيام التجربة</label><input id="days" type="number" min="1" max="365" value="7"></div>
     </div>
 
+    <label>شكل الكود</label>
+    <div class="row">
+      <label class="radio"><input type="radio" name="fmt" value="long" checked> طويل (بيشتغل من غير نت)</label>
+      <label class="radio"><input type="radio" name="fmt" value="short"> قصير (12 حرف، محتاج نت مرة واحدة)</label>
+    </div>
+    <p class="hint" id="fmtHint" style="display:none">الكود القصير مش بيشتغل غير بعد ما ترفع ملف licenses.json في الريبو (زرار «نزّل ملف الأكواد القصيرة» تحت في سجل العملاء).</p>
+
     <label for="ru">لينك ملف الإلغاء (بيتحط جوه الكود عشان البرنامج يعرف يسأل عليه)</label>
     <input id="ru" dir="ltr" type="text" autocomplete="off" spellcheck="false" placeholder="https://اسم-حسابك.github.io/vayro-activation/revoked.json">
     <p class="hint">بيتملي لوحده من عنوان الصفحة دي. سيبه فاضي لو مش عايز إلغاء للكود ده.</p>
@@ -117,6 +124,7 @@ table.reg th{color:var(--mute);font-weight:700;font-size:12px}
     <div class="row"><input id="rdev" dir="ltr" type="text" placeholder="ABCD-EFGH" maxlength="20" autocomplete="off"><button class="alt dng" id="rdevGo" style="flex:0 0 auto">إلغاء الجهاز ده</button></div>
     <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
       <button class="alt" id="dlRev">نزّل ملف الإلغاء (revoked.json)</button>
+      <button class="alt" id="dlLic">نزّل ملف الأكواد القصيرة (licenses.json)</button>
       <button class="alt" id="exReg">تصدير السجل</button>
       <button class="alt" id="imReg">استيراد سجل</button>
       <input type="file" id="imFile" class="hidden" accept=".json,.txt">
@@ -277,9 +285,11 @@ function regLoad(pw){
     REG = r.data; REG.list = REG.list || []; REG.devs = REG.devs || []; REG.t = REG.t || 0; REG_SALT = r.salt; REG_OK = true; return 'loaded';
   }, function(){ REG = { list: [], devs: [], t: 0 }; REG_OK = false; return 'locked'; });
 }
-function regAdd(body){
+function regAdd(body, sc, en){
   if (!REG_OK) return Promise.resolve();
-  REG.list.unshift({ i: body.i || '', d: body.d, n: body.n || '', k: body.e ? 'trial' : 'perm', e: body.e || 0, at: Date.now(), rv: 0 });
+  var z = { i: body.i || '', d: body.d, n: body.n || '', k: body.e ? 'trial' : 'perm', e: body.e || 0, at: Date.now(), rv: 0 };
+  if (sc) { z.sc = sc; z.en = en; }
+  REG.list.unshift(z);
   return regSave();
 }
 function regSetRevoked(i, on){
@@ -316,7 +326,7 @@ function regPaint(){
     var st = z.rv ? '<span class="st-rev">ملغي</span>' : (z.e && z.e < now ? '<span class="st-exp">منتهي</span>' : '<span class="st-act">شغال</span>');
     var kind = z.k === 'trial' ? ('تجربة لحد ' + fmtDate(z.e)) : 'دائم';
     var btn = z.i ? (z.rv ? '<button class="alt sm" data-un="' + esc(z.i) + '">رجوع</button>' : '<button class="alt sm dng" data-rv="' + esc(z.i) + '">إلغاء</button>') : '';
-    h += '<tr><td>' + esc(z.n || '—') + '</td><td dir="ltr">' + esc(z.d) + '</td><td>' + kind + '</td><td>' + fmtDate(z.at) + '</td><td>' + st + '</td><td>' + btn + '</td></tr>';
+    h += '<tr><td>' + esc(z.n || '—') + (z.sc ? '<br><span dir="ltr" style="color:var(--mute);font-size:11.5px">' + esc(z.sc) + '</span>' : '') + '</td><td dir="ltr">' + esc(z.d) + '</td><td>' + kind + '</td><td>' + fmtDate(z.at) + '</td><td>' + st + '</td><td>' + btn + '</td></tr>';
   });
   REG.devs.forEach(function(z){
     h += '<tr><td>(بدون كود)</td><td dir="ltr">' + esc(z.d) + '</td><td>—</td><td>' + fmtDate(z.at) + '</td><td><span class="st-rev">ملغي</span></td><td><button class="alt sm" data-undev="' + esc(z.d) + '">رجوع</button></td></tr>';
@@ -335,6 +345,43 @@ function download(name, text){
 function defaultRevokeUrl(){
   var l = location; if (l.protocol !== 'https:') return '';
   return l.origin + l.pathname.replace(/[^\/]*$/, '') + 'revoked.json';
+}
+
+
+var SHORT_SALT = 'vayro-short-v1';
+function randShort(){
+  var b = crypto.getRandomValues(new Uint8Array(12)), o = '';
+  for (var i = 0; i < 12; i++) o += ALPHA[b[i] & 31];
+  return o;
+}
+function fmtShort(c){ return c.slice(0, 4) + '-' + c.slice(4, 8) + '-' + c.slice(8, 12); }
+function hex(u){ var o = ''; for (var i = 0; i < u.length; i++) o += ('0' + u[i].toString(16)).slice(-2); return o; }
+function makeShort(longCode){
+  var raw = randShort(), enc = new TextEncoder();
+  return crypto.subtle.importKey('raw', enc.encode(raw), 'PBKDF2', false, ['deriveBits']).then(function(k){
+    return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(SHORT_SALT), iterations: 200000, hash: 'SHA-256' }, k, 512);
+  }).then(function(bits){
+    var K = new Uint8Array(bits), id = hex(K.slice(0, 8)), iv = crypto.getRandomValues(new Uint8Array(12));
+    return crypto.subtle.importKey('raw', K.slice(32, 64), 'AES-GCM', false, ['encrypt']).then(function(key){
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: enc.encode(SHORT_SALT), tagLength: 128 }, key, enc.encode(longCode));
+    }).then(function(ct){
+      return { short: fmtShort(raw), entry: { id: id, iv: bytesToB64u(iv), c: bytesToB64u(new Uint8Array(ct)) } };
+    });
+  });
+}
+function buildLicensesFile(){
+  var cur = { v: 1, e: [] };
+  return fetch('licenses.json?x=' + Date.now(), { cache: 'no-store' }).then(function(r){
+    if (r.status === 404) return cur;
+    if (!r.ok) throw new Error('مقدرتش أقرا ملف licenses.json الحالي من الريبو (' + r.status + '). جرب تاني.');
+    return r.json().then(function(j){ if (!j || j.v !== 1 || !Array.isArray(j.e)) throw new Error('ملف licenses.json الموجود في الريبو شكله غريب. مش هكمّل عشان مضيعش حاجة.'); return j; });
+  }, function(){ throw new Error('مفيش نت أو الصفحة مش على الاستضافة. مقدرتش أقرا licenses.json الحالي، فمش هكمّل عشان مامسحش أكواد قديمة.'); }).then(function(j){
+    var map = {}, out = [];
+    j.e.forEach(function(x){ if (x && x.id) map[x.id] = x; });
+    REG.list.forEach(function(z){ if (z.en && z.en.id) map[z.en.id] = z.en; });
+    Object.keys(map).forEach(function(k){ out.push(map[k]); });
+    return JSON.stringify({ v: 1, e: out });
+  });
 }
 
 function trialEnd(days){
@@ -419,26 +466,50 @@ function touch(){
   document.querySelectorAll('input[name=kind]').forEach(function(r){ r.addEventListener('change', paintKind); });
   paintKind();
 
+  function fmt(){ var r = document.querySelector('input[name=fmt]:checked'); return r ? r.value : 'long'; }
+  document.querySelectorAll('input[name=fmt]').forEach(function(r){ r.addEventListener('change', function(){ $('fmtHint').style.display = fmt() === 'short' ? 'block' : 'none'; }); });
+  function showResult(r, shortCode){
+    $('code').value = shortCode || r.code;
+    $('out').classList.add('on');
+    var s = '<b>الجهاز:</b> ' + r.body.d;
+    if (r.body.n) s += ' &nbsp;·&nbsp; <b>العميل:</b> ' + r.body.n;
+    s += ' &nbsp;·&nbsp; <b>النوع:</b> ' + (r.body.e ? ('تجربة لحد ' + new Date(r.body.e).toLocaleDateString('ar-EG')) : 'دائم');
+    s += r.verified ? ' &nbsp;·&nbsp; <span class="ok">الكود اتفحص ✓</span>' : ' &nbsp;·&nbsp; <span class="bad">الفحص فشل — متبعتوش</span>';
+    if (shortCode) s += '<br><span class="bad">الكود القصير مش هيشتغل لحد ما تنزّل licenses.json من سجل العملاء وترفعه في الريبو.</span>';
+    $('sum').innerHTML = s;
+    window.__last = r; window.__lastShort = shortCode || '';
+    touch();
+  }
   $('go').addEventListener('click', function(){
     var m = $('msg'); m.className = ''; m.textContent = '';
     try {
       var exp = kind() === 'trial' ? trialEnd($('days').value) : 0;
       var r = genCode($('dev').value, $('nm').value, exp, $('ru').value);
-      $('code').value = r.code;
-      if (r.verified) { regAdd(r.body).then(regPaint); }
-      $('out').classList.add('on');
-      var s = '<b>الجهاز:</b> ' + r.body.d;
-      if (r.body.n) s += ' &nbsp;·&nbsp; <b>العميل:</b> ' + r.body.n;
-      s += ' &nbsp;·&nbsp; <b>النوع:</b> ' + (r.body.e ? ('تجربة لحد ' + new Date(r.body.e).toLocaleDateString('ar-EG')) : 'دائم');
-      s += r.verified ? ' &nbsp;·&nbsp; <span class="ok">الكود اتفحص ✓</span>' : ' &nbsp;·&nbsp; <span class="bad">الفحص فشل — متبعتوش</span>';
-      $('sum').innerHTML = s;
-      if (!r.verified) { m.className = 'bad'; m.textContent = 'الفحص الذاتي فشل. متبعتش الكود، وافتح اللينك تاني.'; }
-      window.__last = r;
-      touch();
+      if (!r.verified) { showResult(r, ''); m.className = 'bad'; m.textContent = 'الفحص الذاتي فشل. متبعتش الكود، وافتح اللينك تاني.'; return; }
+      if (fmt() === 'short') {
+        m.className = 'hint'; m.textContent = 'بيعمل الكود القصير...';
+        makeShort(r.code).then(function(x){
+          regAdd(r.body, x.short, x.entry).then(regPaint);
+          showResult(r, x.short);
+          m.textContent = '';
+        }).catch(function(e){ m.className = 'bad'; m.textContent = (e && e.message) || 'حصل خطأ'; });
+        return;
+      }
+      regAdd(r.body).then(regPaint);
+      showResult(r, '');
     } catch (e) {
       $('out').classList.remove('on');
       m.className = 'bad'; m.textContent = (e && e.message) || 'حصل خطأ';
     }
+  });
+  $('dlLic').addEventListener('click', function(){
+    var m = $('regMsg'); m.className = 'hint';
+    if (!REG_OK) { m.className = 'hint bad'; m.textContent = 'السجل مقفول بكلمة سر تانية.'; return; }
+    m.textContent = 'بيجهّز الملف...';
+    buildLicensesFile().then(function(t){
+      window.__licenses = t; download('licenses.json', t);
+      m.className = 'hint ok'; m.textContent = 'نزل ملف licenses.json (فيه كل الأكواد القصيرة، القديمة والجديدة). ارفعه في الريبو بنفس الاسم.';
+    }).catch(function(e){ m.className = 'hint bad'; m.textContent = e.message; });
   });
   $('regBody').addEventListener('click', function(e){
     var t = e.target; if (!t || !t.getAttribute) return;
@@ -488,6 +559,15 @@ function touch(){
   $('wa').addEventListener('click', function(){
     var r = window.__last; if (!r) return;
     var b = r.body;
+    if (window.__lastShort) {
+      var t2 = 'كود تفعيل Vayro System' + (b.n ? (' — ' + b.n) : '') + '\n' +
+        (b.e ? ('تجربة لحد ' + new Date(b.e).toLocaleDateString('ar-EG')) : 'ترخيص دائم') + '\n\n' +
+        window.__lastShort + '\n\n' +
+        'طريقة التفعيل: افتح البرنامج وهو متصل بالنت، اكتب الكود في خانة «كود التفعيل»، واضغط تفعيل. النت مطلوب مرة واحدة بس.';
+      try { navigator.clipboard.writeText(t2).then(function(){ $('msg').className = 'ok'; $('msg').textContent = 'الرسالة اتنسخت — الصقها في واتساب ✓'; }); }
+      catch (e) { prompt('انسخ الرسالة:', t2); }
+      return;
+    }
     var txt = 'كود تفعيل Vayro System' + (b.n ? (' — ' + b.n) : '') + '\n' +
       (b.e ? ('تجربة لحد ' + new Date(b.e).toLocaleDateString('ar-EG')) : 'ترخيص دائم') + '\n\n' +
       r.code + '\n\n' +
